@@ -1,0 +1,80 @@
+# Traffic Demand Prediction — default pipeline configuration.
+# Every run writes a copy of the resolved config next to its artifacts.
+
+seed: 42
+
+paths:
+  train: dataset/train.csv
+  test: dataset/test.csv
+  sample_submission: dataset/sample_submission.csv
+  artifacts_dir: artifacts
+
+data:
+  history_day: 48        # full day used as "yesterday"
+  target_day: 49         # day being forecast
+  slots_per_day: 96      # 15-minute slots
+
+features:
+  lag_offsets: [-12, -8, -4, -2, -1, 1, 2, 4, 8, 12]   # neighbouring slots on the history day
+  window_offsets: [-8, -4, -1, 0, 1, 4, 8]             # slots used for window mean/std
+  geo_prefix_len: 4
+  knn_neighbours: 5
+  drift_clip: [0.2, 5.0]
+
+training:
+  # Multi-origin augmentation: each labelled target-day row is replicated with
+  # every earlier forecast origin, so the model sees horizons 1..s, not only 1.
+  augment_origins: true
+  max_origins_per_row: 8
+  target_transform: none          # none | sqrt
+
+validation:
+  # forward: train on target-day slots < cutoff, validate on slots >= cutoff,
+  # with same-day features limited to slots < cutoff (mirrors the test set-up).
+  scheme: forward
+  cutoffs: [4, 5, 6]
+  report_random_kfold: true       # legacy shuffled CV, reported for comparison only
+  kfold_splits: 5
+
+models:
+  lightgbm:
+    enabled: true
+    params:
+      objective: regression
+      n_estimators: 4000
+      learning_rate: 0.02
+      num_leaves: 31
+      min_child_samples: 20
+      feature_fraction: 0.8
+      bagging_fraction: 0.8
+      bagging_freq: 5
+      lambda_l1: 0.05
+      lambda_l2: 1.0
+      verbose: -1
+  xgboost:
+    enabled: true
+    params:
+      objective: reg:squarederror
+      n_estimators: 4000
+      learning_rate: 0.02
+      max_depth: 6
+      subsample: 0.8
+      colsample_bytree: 0.8
+      min_child_weight: 5
+      reg_alpha: 0.05
+      reg_lambda: 1.0
+      tree_method: hist
+  catboost:
+    enabled: true
+    params:
+      iterations: 4000
+      learning_rate: 0.03
+      depth: 6
+      l2_leaf_reg: 3
+      verbose: false
+  early_stopping_rounds: 200
+  final_iterations_multiplier: 1.1   # refit on all labelled rows with mean best_iter x this
+
+tracking:
+  mlflow: false          # set true to log params/metrics/artifacts to MLflow if installed
+  experiment: traffic-demand
